@@ -2,14 +2,16 @@
 package main
 
 import (
+	"crypto/tls"
 	"io"
 	"log"
 	"net"
+	"os"
 	"time"
 )
 
 const (
-	proxyPort = ":8080"
+	proxyPort = ":8443"
 	sshServer = "127.0.0.1:22"
 	maxConnections = 200
 )
@@ -19,6 +21,15 @@ var slots = make(chan struct{}, maxConnections)
 func handleConnection(client net.Conn) {
 	defer client.Close()
 	defer func() { <-slots }()
+
+	client.SetDeadline(time.Now().Add(15 * time.Second))
+
+	if conn, ok := client.(*tls.Conn); ok {
+		if err := conn.Handshake(); err != nil {
+			log.Println("Erro TLS:", err)
+			return
+		}
+	}
 
 	server, err := net.DialTimeout(
 		"tcp", sshServer, 10*time.Second,
@@ -31,11 +42,11 @@ func handleConnection(client net.Conn) {
 
 	defer server.Close()
 
-	log.Println("Cliente conectado:", client.RemoteAddr())
-
 	deadline := time.Now().Add(12 * time.Hour)
 	client.SetDeadline(deadline)
 	server.SetDeadline(deadline)
+
+	log.Println("Cliente conectado:", client.RemoteAddr())
 
 	done := make(chan struct{})
 
@@ -48,9 +59,8 @@ func handleConnection(client net.Conn) {
 	}()
 
 	io.Copy(client, server)
-	if tcp, ok := client.(*net.TCPConn); ok {
-		tcp.CloseWrite()
-	}
+	client.Close()
+	server.Close()
 
 	<-done
 
@@ -58,7 +68,29 @@ func handleConnection(client net.Conn) {
 }
 
 func main() {
-	listener, err := net.Listen("tcp", proxyPort)
+	certFile := os.Getenv("TLS_CERT")
+	keyFile := os.Getenv("TLS_KEY")
+
+	if certFile == "" {
+		certFile = "cert.pem"
+	}
+
+	if keyFile == "" {
+		keyFile = "key.pem"
+	}
+
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+
+	if err != nil {
+		log.Fatal("Erro no certificado:", err)
+	}
+
+	config := &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		MinVersion: tls.VersionTLS12,
+	}
+
+	listener, err := tls.Listen("tcp", proxyPort, config)
 
 	if err != nil {
 		log.Fatal("Erro ao iniciar:", err)
@@ -67,11 +99,11 @@ func main() {
 	defer listener.Close()
 
 	log.Println("==========================")
-	log.Println(" TITAN PROXY GO - V1.0")
+	log.Println(" TITAN PROXY GO - V1.1")
+	log.Println(" SSL/TLS ATIVADO")
 	log.Println("==========================")
 	log.Println("Porta:", proxyPort)
 	log.Println("Destino SSH:", sshServer)
-	log.Println("Servidor iniciado!")
 
 	for {
 		client, err := listener.Accept()
