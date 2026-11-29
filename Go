@@ -86,9 +86,10 @@ func main() {
 	}
 
 	config := &tls.Config{
-		Certificates: []tls.Certificate{cert},
-		MinVersion: tls.VersionTLS12,
-	}
+    Certificates: []tls.Certificate{cert},
+    MinVersion: tls.VersionTLS12,
+    NextProtos: []string{"http/1.1", "ssh"},
+}
 
 	listener, err := tls.Listen("tcp", proxyPort, config)
 
@@ -115,7 +116,7 @@ func main() {
 
 		select {
 		case slots <- struct{}{}:
-			go handleConnection(client)
+			go multiplexConnection(client)
 		default:
 			client.Close()
 		}
