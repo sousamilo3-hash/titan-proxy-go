@@ -1,0 +1,91 @@
+
+package main
+
+import (
+	"io"
+	"log"
+	"net"
+	"time"
+)
+
+const (
+	proxyPort = ":8080"
+	sshServer = "127.0.0.1:22"
+	maxConnections = 200
+)
+
+var slots = make(chan struct{}, maxConnections)
+
+func handleConnection(client net.Conn) {
+	defer client.Close()
+	defer func() { <-slots }()
+
+	server, err := net.DialTimeout(
+		"tcp", sshServer, 10*time.Second,
+	)
+
+	if err != nil {
+		log.Println("Erro SSH:", err)
+		return
+	}
+
+	defer server.Close()
+
+	log.Println("Cliente conectado:", client.RemoteAddr())
+
+	deadline := time.Now().Add(12 * time.Hour)
+	client.SetDeadline(deadline)
+	server.SetDeadline(deadline)
+
+	done := make(chan struct{})
+
+	go func() {
+		io.Copy(server, client)
+		if tcp, ok := server.(*net.TCPConn); ok {
+			tcp.CloseWrite()
+		}
+		close(done)
+	}()
+
+	io.Copy(client, server)
+	if tcp, ok := client.(*net.TCPConn); ok {
+		tcp.CloseWrite()
+	}
+
+	<-done
+
+	log.Println("Cliente desconectado:", client.RemoteAddr())
+}
+
+func main() {
+	listener, err := net.Listen("tcp", proxyPort)
+
+	if err != nil {
+		log.Fatal("Erro ao iniciar:", err)
+	}
+
+	defer listener.Close()
+
+	log.Println("==========================")
+	log.Println(" TITAN PROXY GO - V1.0")
+	log.Println("==========================")
+	log.Println("Porta:", proxyPort)
+	log.Println("Destino SSH:", sshServer)
+	log.Println("Servidor iniciado!")
+
+	for {
+		client, err := listener.Accept()
+
+		if err != nil {
+			log.Println("Erro:", err)
+			continue
+		}
+
+		select {
+		case slots <- struct{}{}:
+			go handleConnection(client)
+		default:
+			client.Close()
+		}
+	}
+}
