@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	proxyPort = ":8443"
+	proxyPort = ":443"
 	sshServer = "127.0.0.1:22"
 	maxConnections = 200
 )
